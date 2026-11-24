@@ -15,6 +15,78 @@ Versioning follows `Major.Minor.Patch.Hotfix` (not semantic versioning).
 
 ---
 
+## v0.16.4.0 — beta
+
+Changes since v0.15.0.0, newest first. The archive layout has changed: copy the `BepInEx` folder
+into the game folder (see the README's Installation).
+
+v0.15.0.0 からの変更です（新しい順）。配布物の並びが変わりました。`BepInEx` フォルダをゲームのフォルダへ
+コピーしてください（README のインストールを参照）。
+
+### Follow CMD Config takes effect at once / Follow CMD Config がすぐ効く (v0.16.4.0)
+
+`29. Custom Map Director / Follow CMD Config` now switches between the config's composition set and
+the map's own set as soon as it is changed, including a change made while `Enable Plugin` is off.
+It is turned back on only when HS2 Custom Map Director loads or saves a config, so it now stays off
+across restarts. HS2 Custom Map Director is a plugin scheduled for a later release.
+
+`29. Custom Map Director / Follow CMD Config` を切り替えると、設定の構図セットとマップ本来のセットが
+すぐ切り替わるようになりました（`Enable Plugin` がオフの間の切り替えも、オンに戻したときに反映します）。
+自動でオンに戻るのは HS2 Custom Map Director が設定を読み込んだ・保存したときだけになり、再起動しても
+オフのままです。HS2 Custom Map Director は後日リリース予定のプラグインです。
+
+### Move pad keeps the camera following / 操作パッドでもカメラが追従し続ける (v0.16.3.0)
+
+The move pad no longer holds IMGUI's `hotControl` during a drag. Plugins that pause the game camera
+while it is held (HS2 Custom Map Director does, with its panel open) froze the camera for the whole
+drag, and the shot jumped to the characters on release.
+
+操作パッドが、ドラッグ中に IMGUI の `hotControl` を握らなくなりました。これを握っている間ゲームのカメラを
+止めるプラグイン（HS2 Custom Map Director はパネル表示中にそうします）があると、ドラッグ中ずっとカメラが
+固まり、離した瞬間にキャラへ飛んでいました。
+
+### Panel opacity, Map row on top / パネルの不透明度、Map 行を最上段へ (v0.16.2.0)
+
+`15. UI / Panel Opacity` (0–100 %) makes the window and button backgrounds see-through. Text, the
+move pad and the `Shake` checkbox stay solid. The `Map:` row moved to the top of the panel.
+
+`15. UI / Panel Opacity`（0〜100%）で、窓とボタンの地を透かせるようになりました。文字・操作パッド・
+`Shake` のチェック欄は不透明のままです。`Map:` の行をパネルの最上段へ移しました。
+
+### Character move pad / キャラ座標操作パッド (v0.16.0.0 – v0.16.2.0)
+
+A pad at the bottom of the panel moves all characters together: plane move, up / down and Y rotation.
+Where you press on the bar picks the speed, so there is no slider to go back to. The pointer is
+hidden and held while dragging, so the move keeps going at the screen edge (v0.16.1.0). Rotation
+turns the same way as the game's own control (v0.16.1.0). The speed range is set per operation in
+`30. Chara Move`; the defaults were tuned by hand (v0.16.2.0).
+
+パネルの最下段に、キャラ全員をまとめて動かす操作パッドを足しました（平面移動・上下移動・Y軸回転）。
+帯の押した位置で速さが決まるので、スライダを触りに行く必要がありません。ドラッグ中はカーソルを隠して
+留めるので、画面端でも動き続けます（v0.16.1.0）。回転の向きはゲーム本来の操作と同じです（v0.16.1.0）。
+速さの範囲は `30. Chara Move` で操作ごとに設定でき、既定値は実機で調整したものです（v0.16.2.0）。
+
+### Using the panel does not move the camera / パネルを操作してもカメラが動かない (v0.16.0.0)
+
+Clicking buttons, dragging the panel or using the move pad no longer moves the camera, even if the
+pointer leaves the panel while the button is held. A camera drag started outside the panel is not
+interrupted.
+
+ボタンを押す・パネルをドラッグする・操作パッドを使うときに、カメラが動かなくなりました。押したまま
+パネルの外へ出ても同じです。パネルの外で始めたカメラ操作は止まりません。
+
+### Make Pair / Link removed / Make Pair と Link の行を外した (v0.16.0.0)
+
+The panel's `Make Pair` / `Link` row is gone. To reuse compositions on another map or an HS2 Custom
+Map Director config, copy the data file under the target's name (see the README, "Reusing saved data
+on another map"). The link itself is switched with `29. Custom Map Director / Follow CMD Config`.
+
+パネルの `Make Pair` / `Link` の行を外しました。構図を他のマップや HS2 Custom Map Director の設定で
+流用するには、データファイルを流用先の名前で複製します（README の「保存した構図を他のマップで使う」を参照）。
+連携の切り替えは `29. Custom Map Director / Follow CMD Config` で行います。
+
+---
+
 ## v0.15.0.0 — beta
 
 First public release.

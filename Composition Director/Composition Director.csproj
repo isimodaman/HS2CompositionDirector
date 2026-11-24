@@ -27,6 +27,20 @@
   </ItemGroup>
 
   <!--
+    The move pad image is embedded into the DLL so the plugin stays a single file.
+    LogicalName must match MOVE_PAD_RESOURCE in the source; without it the resource gets
+    the namespace and folder in its name and the image is not found.
+
+    操作パッドの図柄は DLL に埋め込み、配布物を DLL 1つのままにする。
+    LogicalName はソースの MOVE_PAD_RESOURCE と一致させること。省くと名前空間とフォルダ名の付いた
+    名前になり、図柄が見つからない。
+  -->
+  <ItemGroup>
+    <None Remove="Resources\CharaMoveUI.png" />
+    <EmbeddedResource Include="Resources\CharaMoveUI.png" LogicalName="CharaMoveUI.png" />
+  </ItemGroup>
+
+  <!--
     Game assemblies are NOT redistributed with this repository.
     Copy them from your own installation into lib\ before building.
     See lib\README.md for the required file list.

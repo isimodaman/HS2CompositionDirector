@@ -27,5 +27,5 @@ using System.Runtime.InteropServices;
 // 注意: CompositionDirector.cs の VersionInfo.PluginVersion と揃えること。
 //       BepInEx が表示するバージョンは VersionInfo 側が正。
 //       この属性はエクスプローラのファイルプロパティにのみ影響する。
-[assembly: AssemblyVersion("0.15.0.0")]
-[assembly: AssemblyFileVersion("0.15.0.0")]
+[assembly: AssemblyVersion("0.16.4.0")]
+[assembly: AssemblyFileVersion("0.16.4.0")]

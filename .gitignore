@@ -5,6 +5,9 @@ obj/
 *.user
 *.suo
 
+# === Release archives (made by tools/make_release.py) / 配布物 ===
+release/
+
 # === Reference assemblies are NOT redistributed ===
 # ゲーム側/BepInEx のアセンブリは同梱しない。lib/README.md の手順で各自が配置する。
 # lib/README.md 自体は追跡する。

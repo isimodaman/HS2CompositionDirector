@@ -27,7 +27,7 @@ namespace HS2_CompositionDirector
         // GUID に依存しない（保存先は UserData 配下。ResolveDataDirectory を参照）ので影響しない。
         public const string GUID = "com.isimodaman.hs2.compositiondirector";
         public const string PluginName = "Composition Director";
-        public const string PluginVersion = "0.15.0.0";
+        public const string PluginVersion = "0.16.4.0";
     }
 
     // === Enum定義 ===
@@ -190,6 +190,20 @@ namespace HS2_CompositionDirector
         const byte VK_E = 0x45;
         const byte VK_OEM_2 = 0xBF;
 
+        // キャラ座標操作パッドのドラッグ中、カーソルを押した点に留める（v0.16.1.0）。
+        // ゲームのカメラのドラッグ（GameCursor.SetCursorLock）と同じ方式。
+        // 座標はスクリーン座標（左上が原点、下向きが正）。
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X; public int Y; }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool SetCursorPos(int x, int y);
+
         // === GUIサイズ・座標定義 ===
         private const int UI_WIDTH = 160;
 
@@ -202,7 +216,8 @@ namespace HS2_CompositionDirector
         // 実測のパネル高さは 181px（v0.14.3.1 の実機ログ。タイトル帯の上余白 20 と
         // 下余白 10 を含む）。190 は v0.8.0.2 から据え置きで余裕が 9px しか無かったので、
         // 行を足したときの余地も見て 240 へ上げた（v0.14.3.1）。
-        private const int UI_HEIGHT = 240;
+        // v0.16.0.0 で操作パッド（99px）を足し、Make Pair / Link の行を外したので 320 へ上げた。
+        private const int UI_HEIGHT = 320;
 
         // Map 行のラベル "Map:" の幅。名前が入りきらない時はこの分を名前に回す。
         private const int MAP_LABEL_W = 30;
@@ -260,6 +275,7 @@ namespace HS2_CompositionDirector
         private static ConfigEntry<float> UIPosX;
         private static ConfigEntry<float> UIPosY;
         private static ConfigEntry<bool> UIVisible;
+        private static ConfigEntry<int> PanelOpacity;
         private static ConfigEntry<bool> ShowDebugInfo;
         private static ConfigEntry<bool> CamDatDiagnostics;
         private static ConfigEntry<bool> BoneDiagnostics;
@@ -297,6 +313,12 @@ namespace HS2_CompositionDirector
         private Quaternion followPrevCharRot = Quaternion.identity;
         private bool followBaselineValid;
         private bool followSuppressed;   // ApplyCharacterPositions 等の実行中
+
+        // このフレームのキャラの移動は CD の操作パッドによる手動の移動だ、という旗（v0.16.0.0）。
+        // パッドを高感度で素早くドラッグすると FOLLOW_JUMP_POS / YAW を超えるため、
+        // 瞬間移動と誤判定されて追従が止まってしまう。立っている間は閾値の判定を飛ばす。
+        // パッドは追従より前に動かし（Update）、追従の後で下ろす。
+        private bool followManualMove;
 
         // 1フレームでこれ以上動いたらテレポートとみなす（保険）。
         // 手動移動はゲーム側の charaMoveSpeed で制御された速度なので、
@@ -450,8 +472,10 @@ namespace HS2_CompositionDirector
                 // femaleChar1 が動いたので、他キャラ検出の基準も張り直す
                 followOtherValid = false;
 
-                // テレポート判定（保険）。基準を張り直すだけで追従はしない
-                if (dPos.magnitude > FOLLOW_JUMP_POS || Mathf.Abs(dYaw) > FOLLOW_JUMP_YAW)
+                // テレポート判定（保険）。基準を張り直すだけで追従はしない。
+                // CD の操作パッドで動かしたフレームは手動の移動と分かっているので判定しない（v0.16.0.0）。
+                if (!followManualMove &&
+                    (dPos.magnitude > FOLLOW_JUMP_POS || Mathf.Abs(dYaw) > FOLLOW_JUMP_YAW))
                 {
                     if (ShowDebugInfo?.Value == true)
                         Logger?.LogInfo($"[FOLLOW] Jump ignored (dPos={dPos.magnitude:F3} dYaw={dYaw:F1})");
@@ -677,6 +701,16 @@ namespace HS2_CompositionDirector
         private static ConfigEntry<string> DataDirectory;
         private static ConfigEntry<bool> FollowImporterConfig;
 
+        // === キャラ座標操作パッド（v0.16.0.0） ===
+        // 感度の両端。マウスを 100 カウント動かしたときの量で、平面・上下は座標の単位、回転は度
+        // （v0.16.0.0 は 100px あたりだった。v0.16.1.0 で量を GetAxis から取るようにして変わった）。
+        private static ConfigEntry<float> MovePlaneMin;
+        private static ConfigEntry<float> MovePlaneMax;
+        private static ConfigEntry<float> MoveVerticalMin;
+        private static ConfigEntry<float> MoveVerticalMax;
+        private static ConfigEntry<float> MoveRotateMin;
+        private static ConfigEntry<float> MoveRotateMax;
+
         // === データ管理 ===
         private Dictionary<int, CompositionSet> actionData;
         private Dictionary<string, BasisPositionSet> basisPositionData;
@@ -711,6 +745,8 @@ namespace HS2_CompositionDirector
         private PropertyInfo importerNameProp;
         private PropertyInfo importerSerialProp;
         private int importerLastSerial = int.MinValue;
+        private bool importerForcingFollow;      // CMD の通知で CD 自身が Config 29 をオンに戻している最中
+        private bool followReselectPending;      // Config 29 が切り替わった。Update で使うセットを選び直す
         private float importerResolveTry = -99f;
         private int currentActionId = -1;
         private int lastActionId = -1;
@@ -996,6 +1032,16 @@ namespace HS2_CompositionDirector
                 new ConfigDescription("Show the panel on entering an H scene. Tracks the state you last left it in.", null,
                     cmType != null ? Activator.CreateInstance(cmType) : null));
 
+            // パネルの不透明度（v0.16.2.0）。薄くするのは窓とボタンの地だけで、文字・操作パッドの図柄・
+            // Shake のチェック欄は薄くしない（作者の指定。図柄は透けてほしくない）。
+            // 範囲付きなので、ConfigurationManager ではスライダと数値入力欄で設定でき、即座に反映される。
+            // セクションは Show Panel と同じ理由で "15. UI" へ相乗りさせている。
+            PanelOpacity = Config.Bind("15. UI", "Panel Opacity", 100,
+                new ConfigDescription("Opacity (%) of the panel background and button backgrounds. " +
+                                      "Text, the move pad image and the Shake checkbox stay opaque.",
+                    new AcceptableValueRange<int>(0, 100),
+                    cmType != null ? Activator.CreateInstance(cmType) : null));
+
             ShowDebugInfo = Config.Bind("17. Debug", "Show Debug Info", false,
                 new ConfigDescription("Show debug information in console", null,
                     cmType != null ? Activator.CreateInstance(cmType) : null));
@@ -1088,6 +1134,41 @@ namespace HS2_CompositionDirector
                                       "(HS2 Custom Map Director is a separate plugin scheduled for a later release.)", null,
                     cmType != null ? Activator.CreateInstance(cmType) : null));
 
+            // 切り替えたら、すぐ次の Update で使うセットを選び直す（v0.16.4.0）。v0.16.0.0 でパネルの Link を
+            // 外したとき、その場で選び直す処理も一緒に無くなり、次の H シーンまで効かなかった。
+            // ここで直接選び直さないのは、Enable Plugin が false の間の切り替えを、有効に戻したときに拾うため
+            // （ConfigurationManager の OnGUI の中で読み込みを走らせないためでもある）。
+            // H シーンの外での切り替えは、次の H シーンのマップ検出がいまの値を読むので印は要らない。
+            // CMD の通知で CD 自身がオンに戻すとき（PollImporter）は、そちらが続けて選び直すので飛ばす
+            FollowImporterConfig.SettingChanged += (sender, args) =>
+            {
+                if (importerForcingFollow) return;
+                Logger?.LogInfo($"[LINK] follow {(FollowImporterConfig.Value ? "ON" : "OFF")}");
+                if (isInHScene) followReselectPending = true;
+            };
+
+            // キャラ座標操作パッドの感度（v0.16.0.0）。楔の左端が Min、右端が Max で、
+            // その間は指数で伸びる（両端が100倍なら中央で10倍）。
+            // 既定値は作者が実機で調整した値（v0.16.2.0。v0.16.1.0 までは暫定値だった）。
+            MovePlaneMin = Config.Bind("30. Chara Move", "Plane Min", 0.2f,
+                new ConfigDescription("Plane move per 100 mouse counts at the left (slow) end of the bar. 100 counts is about 100 px of cursor travel at the default Windows pointer speed with Enhance pointer precision off.",
+                    new AcceptableValueRange<float>(0.001f, 100f), CmAttr(6)));
+            MovePlaneMax = Config.Bind("30. Chara Move", "Plane Max", 50f,
+                new ConfigDescription("Plane move per 100 mouse counts at the right (fast) end of the bar. 100 counts is about 100 px of cursor travel at the default Windows pointer speed with Enhance pointer precision off.",
+                    new AcceptableValueRange<float>(0.001f, 100f), CmAttr(5)));
+            MoveVerticalMin = Config.Bind("30. Chara Move", "Vertical Min", 0.2f,
+                new ConfigDescription("Vertical move per 100 mouse counts at the left (slow) end of the bar. 100 counts is about 100 px of cursor travel at the default Windows pointer speed with Enhance pointer precision off.",
+                    new AcceptableValueRange<float>(0.001f, 100f), CmAttr(4)));
+            MoveVerticalMax = Config.Bind("30. Chara Move", "Vertical Max", 20f,
+                new ConfigDescription("Vertical move per 100 mouse counts at the right (fast) end of the bar. 100 counts is about 100 px of cursor travel at the default Windows pointer speed with Enhance pointer precision off.",
+                    new AcceptableValueRange<float>(0.001f, 100f), CmAttr(3)));
+            MoveRotateMin = Config.Bind("30. Chara Move", "Rotation Min", 2f,
+                new ConfigDescription("Rotation in degrees per 100 mouse counts at the left (slow) end of the bar. 100 counts is about 100 px of cursor travel at the default Windows pointer speed with Enhance pointer precision off.",
+                    new AcceptableValueRange<float>(0.01f, 360f), CmAttr(2)));
+            MoveRotateMax = Config.Bind("30. Chara Move", "Rotation Max", 80f,
+                new ConfigDescription("Rotation in degrees per 100 mouse counts at the right (fast) end of the bar. 100 counts is about 100 px of cursor travel at the default Windows pointer speed with Enhance pointer precision off.",
+                    new AcceptableValueRange<float>(0.01f, 360f), CmAttr(1)));
+
             windowRect = new Rect(UIPosX.Value, UIPosY.Value, UI_WIDTH, UI_HEIGHT);
 
             // 前回終了時の表示状態を復元する。lastShowUI も合わせておかないと
@@ -1099,7 +1180,17 @@ namespace HS2_CompositionDirector
         private void Update()
         {
             // int の比較1回で済むので毎フレーム呼んでよい。
-            if (isInHScene) PollImporter();
+            // Enable Plugin が false のあいだは CMD 連携も動かさない（v0.16.0.0）。以前は無効でも
+            // CMD の設定読み込みに反応し、フォーカスキーの送出と FOV の書き込みが起きていた
+            // （公開前レビューで発覚）。serial を進めないので、有効に戻した時点で最新の設定名が拾われる。
+            if (isInHScene && EnablePlugin.Value) PollImporter();
+
+            // Config 29 の切り替えを反映する（v0.16.4.0）。PollImporter の後なので、CMD の設定名は最新
+            if (followReselectPending && isInHScene && EnablePlugin.Value)
+            {
+                followReselectPending = false;
+                ApplyEffectiveKey("toggle");
+            }
 
             // 文字入力中はキーボードに割り当てたホットキーを止める（v0.15.0.0）。
             // 1フレームに1回だけ判定し、以降のホットキー処理はこの値を見る。
@@ -1209,6 +1300,18 @@ namespace HS2_CompositionDirector
                     Logger?.LogInfo($"[SWAY] Amplitude={swayAmplitudeLive:F1}");
             }
 
+            // キャラ座標操作パッド（v0.16.0.0）。追従より前に動かし、同じフレームのうちに
+            // 「手動の移動だ」と追従へ伝える。カメラ入力の遮断もここで毎フレーム整える。
+            if (EnablePlugin.Value && isInHScene)
+            {
+                ApplyMovePadDrag();
+                if (isCameraControlInitialized) UpdateCameraInputGate();
+            }
+            else if (movePadOp != MovePadOp.None)
+            {
+                EndMovePadDrag("plugin disabled or left H scene");
+            }
+
             // キャラ移動へのカメラ追従。LateUpdate より前に CamDat を更新するため、
             // 同フレームの CameraUpdate に反映される
             if (isInHScene && isCameraControlInitialized)
@@ -1221,6 +1324,7 @@ namespace HS2_CompositionDirector
 
                 SyncCameraToCharacter();
             }
+            followManualMove = false;   // パッドの手動移動の旗はこのフレーム限り
 
             // 揺動対象の解決。Config でボーンを変えたら取り直す
             if (EnableCameraSway.Value && isInHScene && isCameraControlInitialized)
@@ -1334,6 +1438,10 @@ namespace HS2_CompositionDirector
                         Logger?.LogInfo($"MAP CHANGE DETECTED: {vanillaMapKey} → {newMapKey}");
 
                     vanillaMapKey = newMapKey;
+                    // 立てるのはここだけ（v0.16.4.0）。ApplyEffectiveKey で CMD の設定名を当てたときにも立てていたため、
+                    // 有効化より先に CMD の設定が当たると（H シーンの途中で Enable Plugin をオンにした場合）、
+                    // マップの検出が止まって vanillaMapKey が空のまま残り、Config 29 をオフにしても戻れなかった
+                    mapKeyDetected = true;
 
                     // 実際にどちらの鍵を使うかは ApplyEffectiveKey が決める。
                     // CMD の設定が効いていれば、そちらが優先される。
@@ -2151,6 +2259,7 @@ namespace HS2_CompositionDirector
             lastMapKey = "";
             vanillaMapKey = "";
             currentKeyIsCustom = false;
+            followReselectPending = false;
             currentActionId = -1;
             lastActionId = -1;
             cameraDetectionInProgress = false;
@@ -4266,14 +4375,23 @@ namespace HS2_CompositionDirector
 
                 int serial = (int)importerSerialProp.GetValue(null, null);
                 if (serial == importerLastSerial) return;
+                // 起動後に初めて CMD を見つけたときは、いまの状態を拾うだけで、Config 29 はオンに戻さない
+                // （v0.16.4.0）。それまでは初回も変化とみなして戻していたため、オフにしても再起動で必ずオンに戻った
+                bool firstSeen = importerLastSerial == int.MinValue;
                 importerLastSerial = serial;
 
                 importerConfigName = importerNameProp.GetValue(null, null) as string;
 
                 // CMD で設定を読む／保存するという行為自体が「追従したい」という
                 // 意思表示なので、切っていたら自動で戻す（API仕様書 §3「粘る」）。
-                if (!FollowImporterConfig.Value)
-                    FollowImporterConfig.Value = true;
+                // 設定が外れた通知（名前が空になる。H シーンの開始・終了など）は意思表示ではないので戻さない（v0.16.4.0）
+                if (!firstSeen && !string.IsNullOrEmpty(importerConfigName) && !FollowImporterConfig.Value)
+                {
+                    importerForcingFollow = true;
+                    try { FollowImporterConfig.Value = true; }
+                    finally { importerForcingFollow = false; }
+                    Logger?.LogInfo("[LINK] follow ON (HS2 Custom Map Director loaded or saved a config)");
+                }
 
                 ApplyEffectiveKey("importer");
             }
@@ -4302,7 +4420,6 @@ namespace HS2_CompositionDirector
 
             currentMapKey = newKey;
             currentKeyIsCustom = newIsCustom;
-            mapKeyDetected = true;
 
             Logger?.LogInfo($"[LINK] key -> {currentMapKey}" +
                             $"{(newIsCustom ? " (custom)" : "")} ({reason})");
@@ -4310,35 +4427,8 @@ namespace HS2_CompositionDirector
             ExecuteMapDataLoadingBlock();
         }
 
-        // いまメモリにあるセットを、CMD の設定名で保存する。
-        // ベースの構図を複製して新しい空間の出発点にするための操作。
-        // 空から作り直させないための機能であり、これが無いと差し替えのたびに
-        // 全体位を作り直すことになる。
-        private void SaveAsImporterSet()
-        {
-            if (string.IsNullOrEmpty(importerConfigName))
-            {
-                Logger?.LogWarning("[LINK] No CMD config name to save as");
-                return;
-            }
-
-            string prevKey = currentMapKey;
-
-            // BasisPos はマップ鍵で引く辞書に入っている。鍵を変える前に移し替える。
-            if (!string.IsNullOrEmpty(prevKey) &&
-                basisPositionData.ContainsKey(prevKey) &&
-                !basisPositionData.ContainsKey(importerConfigName))
-            {
-                basisPositionData[importerConfigName] = basisPositionData[prevKey];
-            }
-
-            currentMapKey = importerConfigName;
-            currentKeyIsCustom = true;
-
-            SaveData();
-
-            Logger?.LogInfo($"[LINK] Saved current set as '{currentMapKey}' (from '{prevKey}')");
-        }
+        // v0.16.0.0 で Make Pair（SaveAsImporterSet）を外した。既存の構図セットの流用は
+        // データファイルの複製と改名で行う（パネルの Make Pair / Link の行の注記を参照）。
 
         private string SanitizeFileName(string fileName)
         {
@@ -4507,6 +4597,18 @@ namespace HS2_CompositionDirector
             // 例外で抜けると他の UI まで崩れるので、戻しは finally で保証する（v0.14.3.1）。
             var originalWindowStyle = GUI.skin.window;
             GUI.skin.window = cachedWindowStyle;
+
+            // パネルの不透明度（v0.16.2.0）。GUI.backgroundColor は窓とボタンの「地」にだけ掛かり、
+            // 文字（contentColor）と GUI.DrawTexture の図柄（GUI.color）には掛からない。
+            // 窓の中身に呼んだ時点の色が引き継がれるかは Unity のネイティブ側の処理で裏が取れないので、
+            // 窓の中（DoWindow）でも同じ値を設定し直す。掛け算ではなく、ここで決めた値をそのまま
+            // 入れること（引き継がれていた場合に二重に薄くならないように）。
+            // GUI.backgroundColor も全プラグイン共有の状態なので、戻しは finally で保証する。
+            Color originalBackground = GUI.backgroundColor;
+            panelBgOriginal = originalBackground;
+            panelBgApplied = new Color(originalBackground.r, originalBackground.g, originalBackground.b,
+                                       originalBackground.a * Mathf.Clamp01(PanelOpacity.Value / 100f));
+            GUI.backgroundColor = panelBgApplied;
             try
             {
                 // GUI.Window へ戻した（v0.14.3.0）。
@@ -4527,17 +4629,24 @@ namespace HS2_CompositionDirector
             finally
             {
                 GUI.skin.window = originalWindowStyle;
+                GUI.backgroundColor = originalBackground;
             }
         }
 
-        // GUI.skin.button の差し替えと GUI.enabled の変更を、例外が出ても必ず戻す
-        // ための外枠（v0.14.3.1）。どちらもプロセス全体で共有される状態で、
-        // 戻し損ねるとゲーム本体と他プラグインの UI まで巻き込む。
+        // パネルの地の色（v0.16.2.0）。OnGUI で GUI.Window を呼ぶ直前に決め、DoWindow でも使う
+        private Color panelBgOriginal = Color.white;   // 不透明度を掛ける前（Shake のチェック欄に使う）
+        private Color panelBgApplied = Color.white;    // 不透明度を掛けた後
+
+        // GUI.skin.button の差し替えと GUI.enabled・GUI.backgroundColor の変更を、例外が出ても
+        // 必ず戻すための外枠（v0.14.3.1、backgroundColor は v0.16.2.0）。いずれもプロセス全体で
+        // 共有される状態で、戻し損ねるとゲーム本体と他プラグインの UI まで巻き込む。
         private void DoWindow(int windowID)
         {
             var originalButtonStyle = GUI.skin.button;
             bool originalEnabled = GUI.enabled;
+            Color originalBackground = GUI.backgroundColor;
             GUI.skin.button = cachedButtonStyle;
+            GUI.backgroundColor = panelBgApplied;
             try
             {
                 DoWindowContents();
@@ -4546,6 +4655,7 @@ namespace HS2_CompositionDirector
             {
                 GUI.skin.button = originalButtonStyle;
                 GUI.enabled = originalEnabled;
+                GUI.backgroundColor = originalBackground;
             }
         }
 
@@ -4588,6 +4698,547 @@ namespace HS2_CompositionDirector
                             $" contentOffset {s.contentOffset} fixedHeight {s.fixedHeight}");
         }
 
+        // === キャラ座標操作パッド（v0.16.0.0） ===
+        //
+        // バニラの操作 UI（感度スライダ＋3アイコン）は、感度を変えるたびにスライダを触りに
+        // 行くので操作のテンポが悪い（作者）。押した場所で「操作」と「感度」を同時に
+        // 選べるようにした。図柄は作者が描いた CharaMoveUI.png を DLL に埋め込んで使う。
+        //
+        //   行（上から）  平面移動（カメラ基準）／上下移動／Y軸回転
+        //   感度          楔の左端ほど小さく、右端ほど大きい。押した位置 t（0〜1）から
+        //                 最小 × (最大 / 最小)^t（指数）。押した瞬間に固定し、ドラッグ中は変えない
+        //   対象          画面にいるキャラ全員（femaleChar1/2・maleChar1/2）。回転の軸は全員の中心
+        //
+        // 押下と離しは OnGUI（DrawMovePad）で受け、移動は Update（ApplyMovePadDrag）で毎フレーム行う。
+        // IMGUI のイベントは1フレームに何度も来るので、移動量をイベント側で扱うと速さが不定になる。
+        //
+        // 移動量はマウスの生の移動量（Input.GetAxis("Mouse X"/"Mouse Y")）から取る（v0.16.1.0）。
+        // v0.16.0.0 は Input.mousePosition の差分で動かしており、カーソルが画面端に当たると
+        // 移動も止まった。パネルは画面端に置く前提なので致命的（実機で確認）。
+        // バニラのキャラ移動（HScene.PositionShift）も GetAxis で、端でも動き続ける。
+        // ドラッグ中はカーソルを隠して押した点に留める。カメラのドラッグと同じ見え方にし、
+        // 隣のモニターへはみ出したり、離した位置がパッドから遠くなったりしないようにする。
+        //
+        // 【図柄を描き直すとき】3段の構成（縦を3等分）と、楔の左端 MOVE_PAD_WEDGE_X を保つこと。
+        // 変えるなら下の定数も合わせて直す。
+
+        private enum MovePadOp { None = -1, Plane = 0, Vertical = 1, Rotate = 2 }
+
+        private const int MOVE_PAD_W = 135;                 // 図柄の幅（等倍で描く）
+        private const int MOVE_PAD_H = 99;                  // 図柄の高さ
+        private const float MOVE_PAD_WEDGE_X = 36f;         // 楔の左端。これより左（アイコン）を押したら t = 0
+        private const float MOVE_PAD_MAX_STEP_DEG = 90f;    // 1フレームの回転の上限（追従の角度計算が折り返さないように）
+        private const string MOVE_PAD_RESOURCE = "CharaMoveUI.png";   // csproj の LogicalName と一致させる
+
+        // GetAxis("Mouse X"/"Mouse Y") の値を生の移動量（カウント）に戻す係数。
+        // ゲームの InputManager で両軸の sensitivity が 0.1（globalgamemanagers を解析して実測、v0.16.1.0）。
+        // Windows のポインター速度が既定（10/20）で「ポインターの精度を高める」が無効なら、
+        // 1カウント = 1px なので、Config の「100 カウントあたり」はおおむね「100px あたり」になる。
+        private const float MOUSE_AXIS_TO_COUNTS = 10f;
+
+        private Texture2D movePadTex;
+        private bool movePadTexTried;
+
+        private MovePadOp movePadOp = MovePadOp.None;   // ドラッグ中の操作。None ならドラッグしていない
+        private int movePadRow = -1;                    // 印を描く行
+        private float movePadPressX;                    // 押した位置（図柄の中の x）。印を描く位置
+        private float movePadSens;                      // 押した瞬間に決めた感度（100 カウントあたり）
+        private Vector3 movePadRight = Vector3.right;    // 平面移動の基準（押した瞬間のカメラ）
+        private Vector3 movePadForward = Vector3.forward;
+        private int movePadControlId;
+
+        // カーソルを留める点（押した点）。取れなかったときは留めずに動かす（量は GetAxis なので端でも動く）
+        private POINT movePadParkPos;
+        private bool movePadParked;
+        private bool movePadPrevCursorVisible = true;
+
+        // 感度調整の目安（Show Debug Info のときだけ積算）。生の移動量と、そのあいだに
+        // カーソルが動こうとした距離（px）の比を、ドラッグの終わりにログへ出す
+        private float movePadDbgCounts;
+        private float movePadDbgCursorPx;
+
+        // ドラッグ中にカメラのコンポーネントが無効だったフレーム数（Show Debug Info のときだけ積算）。
+        // 無効のあいだはゲームの LateUpdate が走らず、追従で書いた CamDat が画面に出ない（v0.16.3.0）
+        private int movePadDbgCamOffFrames;
+
+        // 楔の位置 t から感度を出す。両端は Config（30. Chara Move）
+        private static float MovePadSensitivity(MovePadOp op, float t)
+        {
+            float min, max;
+            switch (op)
+            {
+                case MovePadOp.Plane:    min = MovePlaneMin.Value;    max = MovePlaneMax.Value;    break;
+                case MovePadOp.Vertical: min = MoveVerticalMin.Value; max = MoveVerticalMax.Value; break;
+                default:                 min = MoveRotateMin.Value;   max = MoveRotateMax.Value;   break;
+            }
+            if (min <= 0f || max <= 0f) return Mathf.Max(min, max);
+            return min * Mathf.Pow(max / min, Mathf.Clamp01(t));
+        }
+
+        // 埋め込んだ PNG をテクスチャにする。
+        // Unity 2018.4 では PNG の読み込み（ImageConversion.LoadImage）が UnityEngine.ImageConversionModule
+        // 側にあり、lib/ には無い。そのためだけに参照を増やさず、型名を書かずに実行時に呼ぶ
+        // （TrySetAlignment と同じ考え方。ゲーム本体はこのモジュールを読み込んでいる）。
+        // 失敗したら null を返す。そのときパッドは文字と帯で代わりに描く。
+        private static Texture2D LoadEmbeddedTexture(string name)
+        {
+            try
+            {
+                byte[] data;
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+                {
+                    if (s == null)
+                    {
+                        Logger?.LogWarning($"[MOVE] embedded image not found: {name}");
+                        return null;
+                    }
+                    data = new byte[s.Length];
+                    int read = 0;
+                    while (read < data.Length)
+                    {
+                        int n = s.Read(data, read, data.Length - read);
+                        if (n <= 0) break;
+                        read += n;
+                    }
+                }
+
+                MethodInfo loadImage = null;
+                foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    Type t = a.GetType("UnityEngine.ImageConversion", false);
+                    if (t == null) continue;
+                    loadImage = t.GetMethod("LoadImage", BindingFlags.Public | BindingFlags.Static, null,
+                                            new[] { typeof(Texture2D), typeof(byte[]) }, null);
+                    if (loadImage != null) break;
+                }
+                if (loadImage == null)
+                {
+                    // まだ誰も読み込んでいなければ、モジュール名を指定して読み込ませる
+                    Type t = Type.GetType("UnityEngine.ImageConversion, UnityEngine.ImageConversionModule", false);
+                    loadImage = t?.GetMethod("LoadImage", BindingFlags.Public | BindingFlags.Static, null,
+                                             new[] { typeof(Texture2D), typeof(byte[]) }, null);
+                }
+                if (loadImage == null)
+                {
+                    Logger?.LogWarning("[MOVE] ImageConversion.LoadImage not found");
+                    return null;
+                }
+
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (!(bool)loadImage.Invoke(null, new object[] { tex, data }))
+                {
+                    UnityEngine.Object.Destroy(tex);
+                    Logger?.LogWarning("[MOVE] LoadImage failed");
+                    return null;
+                }
+                // 等倍で描くので補間しない（ぼやけさせない）
+                tex.filterMode = FilterMode.Point;
+                tex.wrapMode = TextureWrapMode.Clamp;
+                return tex;
+            }
+            catch (Exception ex)
+            {
+                Logger?.LogWarning($"[MOVE] image load error: {ex.Message}");
+                return null;
+            }
+        }
+
+        // パッドを描き、押下と離しを受け取る（DoWindowContents から呼ぶ）。
+        // GetRect に幅と高さを固定で渡す。縦に伸びる要素にしないため（下端の実測の収束条件）。
+        private void DrawMovePad()
+        {
+            if (!movePadTexTried)
+            {
+                movePadTexTried = true;
+                movePadTex = LoadEmbeddedTexture(MOVE_PAD_RESOURCE);
+            }
+
+            Rect r = GUILayoutUtility.GetRect(MOVE_PAD_W, MOVE_PAD_H,
+                                              GUILayout.Width(MOVE_PAD_W), GUILayout.Height(MOVE_PAD_H));
+            movePadControlId = GUIUtility.GetControlID(FocusType.Passive);
+            Event e = Event.current;
+            bool usable = EnablePlugin.Value && isInHScene;
+
+            switch (e.GetTypeForControl(movePadControlId))
+            {
+                case EventType.MouseDown:
+                    if (usable && e.button == 0 && r.Contains(e.mousePosition))
+                    {
+                        float lx = e.mousePosition.x - r.x;
+                        float ly = e.mousePosition.y - r.y;
+                        int row = Mathf.Clamp((int)(ly / (MOVE_PAD_H / 3f)), 0, 2);
+                        float t = lx <= MOVE_PAD_WEDGE_X ? 0f
+                                : Mathf.Clamp01((lx - MOVE_PAD_WEDGE_X) / (MOVE_PAD_W - MOVE_PAD_WEDGE_X));
+                        BeginMovePadDrag((MovePadOp)row, t, lx);
+                        // 【GUIUtility.hotControl は握らない（v0.16.3.0）】
+                        // hotControl はプロセス全体で1つの値で、誰が握っているかは区別されない。
+                        // CMD はパネル表示中に hotControl が 0 でないとカメラのコンポーネントを丸ごと無効にする。
+                        // 握り続けるとドラッグ中はカメラの LateUpdate が止まって追従が画面に出ず、
+                        // 離した瞬間に溜まった追従の分だけカメラが飛んでいた。
+                        // ドラッグ中かどうかは movePadOp で判断し、マウスのイベントはこちらで使用済みにする。
+                        // 押下を使用済みにすれば、末尾の GUI.DragWindow もパネルのドラッグを始めない
+                        e.Use();
+                    }
+                    else if (movePadOp != MovePadOp.None)
+                    {
+                        // ドラッグ中に他のボタンを押しても、パネルのドラッグを始めさせない
+                        e.Use();
+                    }
+                    break;
+
+                // ドラッグ中のマウスのイベントは使用済みにする。ただし他の部品が hotControl を握っているときは
+                // 持ち主へ通す。部品は MouseUp でしか hotControl を放さないので、ここで使用済みにすると握られたまま残る
+                case EventType.MouseDrag:
+                    if (movePadOp != MovePadOp.None && GUIUtility.hotControl == 0) e.Use();
+                    break;
+
+                case EventType.MouseUp:
+                    if (movePadOp != MovePadOp.None)
+                    {
+                        // 終わるのは左ボタンを離したときだけ（Update の判定と同じ）
+                        if (e.button == 0) EndMovePadDrag("mouse up");
+                        if (GUIUtility.hotControl == 0) e.Use();
+                    }
+                    break;
+
+                case EventType.Repaint:
+                    DrawMovePadGraphics(r, usable);
+                    break;
+            }
+        }
+
+        private void DrawMovePadGraphics(Rect r, bool usable)
+        {
+            Color prev = GUI.color;
+            if (!usable) GUI.color = new Color(1f, 1f, 1f, 0.35f);
+
+            float rowH = MOVE_PAD_H / 3f;
+            if (movePadTex != null)
+            {
+                GUI.DrawTexture(r, movePadTex);
+            }
+            else
+            {
+                // 図柄を読めなかったときの代わり。行ごとに文字と帯
+                string[] labels = { "XZ", "Y", "R" };
+                for (int i = 0; i < 3; i++)
+                {
+                    Rect row = new Rect(r.x, r.y + rowH * i, MOVE_PAD_W, rowH - 3f);
+                    GUI.Label(new Rect(row.x, row.y, MOVE_PAD_WEDGE_X, row.height), labels[i], cachedSlotLabelStyle);
+                    Color c = GUI.color;
+                    GUI.color = new Color(c.r, c.g, c.b, c.a * 0.5f);
+                    GUI.DrawTexture(new Rect(row.x + MOVE_PAD_WEDGE_X, row.y + row.height * 0.3f,
+                                             MOVE_PAD_W - MOVE_PAD_WEDGE_X, row.height * 0.7f), Texture2D.whiteTexture);
+                    GUI.color = c;
+                }
+            }
+
+            // ドラッグ中は、押した位置（＝選んだ感度）に縦線の印を出す
+            if (movePadOp != MovePadOp.None && movePadRow >= 0)
+            {
+                GUI.color = new Color(1f, 0.85f, 0.2f, 0.9f);
+                GUI.DrawTexture(new Rect(r.x + Mathf.Round(movePadPressX), r.y + rowH * movePadRow, 1f, rowH - 3f),
+                                Texture2D.whiteTexture);
+            }
+            GUI.color = prev;
+        }
+
+        private void BeginMovePadDrag(MovePadOp op, float t, float pressX)
+        {
+            // 前のドラッグが終わっていなければ先に終わらせる。CD 自身が隠した状態を
+            // 「押す前の表示状態」として退避しないため
+            if (movePadOp != MovePadOp.None) EndMovePadDrag("restarted");
+
+            // 押すたびに1回だけ取り直す（全走査だが、クリック1回につき1回なら軽い）。
+            // 女性2人目や男性の参照は Pos/Cam の適用時にしか更新されないので、古いままだと動かし漏れる
+            ChaControl prevF1 = femaleChar1;
+            UpdateCharacterReferences();
+            // 追従の基準は femaleChar1 の前フレームの姿勢。別人に替わっていたら張り直させる
+            // （ドラッグ中は瞬間移動の判定を飛ばすので、張り直さないとカメラが飛ぶ）
+            if (!ReferenceEquals(prevF1, femaleChar1))
+                followBaselineValid = false;
+
+            movePadOp = op;
+            movePadRow = (int)op;
+            movePadPressX = pressX;
+            movePadSens = MovePadSensitivity(op, t);
+            movePadDbgCounts = 0f;
+            movePadDbgCursorPx = 0f;
+            movePadDbgCamOffFrames = 0;
+
+            // カーソルを押した点に留めて隠す（離したら戻す。EndMovePadDrag）
+            try
+            {
+                movePadParked = GetCursorPos(out movePadParkPos);
+            }
+            catch (Exception ex)
+            {
+                movePadParked = false;
+                Logger?.LogWarning($"[MOVE] GetCursorPos failed: {ex.Message}");
+            }
+            if (movePadParked)
+            {
+                // ゲームのカメラがカーソルを固定して隠している最中（GameCursor.isLock。カメラのキーを
+                // 押したままパッドを押した場合など）の非表示は、ゲームの一時的なもの。押す前の状態と
+                // みなすと、ゲームが固定を解いた後にこちらが隠し直してしまい、カーソルが消えたままになる
+                movePadPrevCursorVisible = Cursor.visible || GameCursor.isLock;
+                Cursor.visible = false;
+            }
+
+            // 平面移動の基準。押した瞬間のカメラの向きを床へ投影し、ドラッグ中は固定する。
+            // 画面の右へドラッグすると画面上の右へ、上へドラッグすると奥へ動く。
+            Camera cam = Camera.main;
+            Vector3 fwd = cam != null ? cam.transform.forward : Vector3.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude < 1e-4f && cam != null)
+            {
+                // 真上から見下ろしているときは、画面の上方向を奥とみなす
+                fwd = cam.transform.up;
+                fwd.y = 0f;
+            }
+            if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.forward;
+            movePadForward = fwd.normalized;
+            movePadRight = Vector3.Cross(Vector3.up, movePadForward);   // Unity は左手系: up × forward = right
+
+            if (ShowDebugInfo?.Value == true)
+                Logger?.LogInfo($"[MOVE] start {op} t={t:F2} sens={movePadSens:F4} per 100 counts" +
+                                (movePadParked ? "" : " (cursor not parked)"));
+        }
+
+        // returnCursor が false なら、カーソルの位置は動かさない（フォーカスを失って終わるとき。
+        // 別のウィンドウを操作中のユーザーのカーソルを奪わないため）
+        private void EndMovePadDrag(string why, bool returnCursor = true)
+        {
+            if (movePadOp == MovePadOp.None) return;
+            movePadOp = MovePadOp.None;
+            movePadRow = -1;
+
+            // カーソルを押した点に戻して表示する
+            if (movePadParked)
+            {
+                movePadParked = false;
+                try
+                {
+                    if (returnCursor && Application.isFocused) SetCursorPos(movePadParkPos.X, movePadParkPos.Y);
+                }
+                catch (Exception ex)
+                {
+                    Logger?.LogWarning($"[MOVE] SetCursorPos failed: {ex.Message}");
+                }
+                RestoreMovePadCursorVisible();
+            }
+
+            if (ShowDebugInfo?.Value == true)
+            {
+                string ratio = movePadDbgCounts > 0f
+                    ? $" counts={movePadDbgCounts:F0} cursorPx={movePadDbgCursorPx:F0} px/count={movePadDbgCursorPx / movePadDbgCounts:F2}"
+                    : "";
+                Logger?.LogInfo($"[MOVE] end ({why}){ratio} camOffFrames={movePadDbgCamOffFrames}");
+            }
+        }
+
+        // 隠す前の表示状態に戻す。ゲームのカメラがいまカーソルを固定しているなら隠したままにする
+        // （固定を解くときにゲーム自身が表示に戻す。GameCursor.SetCursorLock(false)）
+        private void RestoreMovePadCursorVisible()
+        {
+            Cursor.visible = movePadPrevCursorVisible && !GameCursor.isLock;
+        }
+
+        // 「Run in background」が無効だと、裏に回っている間は Update が呼ばれず、
+        // ApplyMovePadDrag のフォーカスの判定が働かない。フォーカスの通知はその設定でも届くので、ここでも終わらせる
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            if (!hasFocus) EndMovePadDrag("focus lost", false);
+        }
+
+        // 毎フレームの移動（Update から、追従より前に呼ぶ）。
+        private void ApplyMovePadDrag()
+        {
+            if (movePadOp == MovePadOp.None) return;
+
+            // Alt+Tab などで裏に回ったら終わる。カーソルを留め続けると他のウィンドウを操作できない
+            if (!Application.isFocused)
+            {
+                EndMovePadDrag("focus lost", false);
+                return;
+            }
+
+            // 量は Raw Input 由来の GetAxis。カーソルの位置にも、下の SetCursorPos にも影響されない
+            // （SetCursorPos は WM_INPUT を生まない。ゲームのカメラのドラッグも同じ前提で動いている）。
+            // 符号は mousePosition の差分と同じで、右・上が正。
+            Vector3 d = new Vector3(Input.GetAxis("Mouse X"), Input.GetAxis("Mouse Y"), 0f) * MOUSE_AXIS_TO_COUNTS;
+
+            // ボタンを離したフレームも、離すまでの量は動かしてから終わる（バニラの PositionShift と同じ順）。
+            // 離したイベントを OnGUI で取り逃がしても、ここで必ず終わる
+            // 他のプラグインがカメラを無効にしていないか（無効だと追従が画面に出ない）。0 でなければ切り分けの手がかり
+            if (ShowDebugInfo?.Value == true)
+            {
+                Behaviour camB = cameraControlVer2Instance as Behaviour;
+                if (camB != null && !camB.enabled) movePadDbgCamOffFrames++;
+            }
+
+            bool released = !Input.GetMouseButton(0);
+            if (!released) ParkMovePadCursor(d);
+            if (d.sqrMagnitude >= 0.0001f) MoveCharactersByPad(d);
+            if (released) EndMovePadDrag("button released");
+        }
+
+        // マウスの生の移動量（カウント）× 感度 ÷ 100 で、キャラ全員を同じだけ動かす。
+        private void MoveCharactersByPad(Vector3 d)
+        {
+            ChaControl[] all = { femaleChar1, femaleChar2, maleChar1, maleChar2 };
+            float k = movePadSens / 100f;
+
+            try
+            {
+                switch (movePadOp)
+                {
+                    case MovePadOp.Plane:
+                    {
+                        Vector3 delta = (movePadRight * d.x + movePadForward * d.y) * k;
+                        foreach (ChaControl c in all)
+                            if (c != null) c.transform.position += delta;
+                        break;
+                    }
+                    case MovePadOp.Vertical:
+                    {
+                        Vector3 delta = Vector3.up * (d.y * k);
+                        foreach (ChaControl c in all)
+                            if (c != null) c.transform.position += delta;
+                        break;
+                    }
+                    case MovePadOp.Rotate:
+                    {
+                        // 向きはバニラに合わせる（v0.16.1.0、作者の決定）。右へドラッグすると上から見て
+                        // 反時計回りで、キャラの手前側（カメラに近い側）がマウスと同じ右へ動く。
+                        // Unity の Y 軸回転は正が時計回りなので、符号を反転する
+                        float deg = Mathf.Clamp(-d.x * k, -MOVE_PAD_MAX_STEP_DEG, MOVE_PAD_MAX_STEP_DEG);
+
+                        // 軸は全員の中心（作者の指定）。全員を剛体として回すので、配置は崩れない
+                        Vector3 pivot = Vector3.zero;
+                        int count = 0;
+                        foreach (ChaControl c in all)
+                            if (c != null) { pivot += c.transform.position; count++; }
+                        if (count == 0) return;
+                        pivot /= count;
+
+                        Quaternion q = Quaternion.AngleAxis(deg, Vector3.up);
+                        foreach (ChaControl c in all)
+                        {
+                            if (c == null) continue;
+                            c.transform.position = pivot + q * (c.transform.position - pivot);
+                            c.transform.rotation = q * c.transform.rotation;
+                        }
+                        break;
+                    }
+                }
+                followManualMove = true;
+            }
+            catch (Exception ex)
+            {
+                Logger?.LogWarning($"[MOVE] apply error: {ex.Message}");
+                EndMovePadDrag("error");
+            }
+        }
+
+        // カーソルを押した点へ戻す。量が 0 のフレームでも毎回戻す（OS のカーソルは
+        // GetAxis とは別に、ポインター速度と加速を掛けた量で動いているため）。
+        private void ParkMovePadCursor(Vector3 counts)
+        {
+            if (!movePadParked) return;
+            try
+            {
+                if (ShowDebugInfo?.Value == true)
+                {
+                    // 戻す前に、前のフレームから動こうとした距離を測る（目安。押した点が画面端に
+                    // 近いとカーソルが端で止まり、px は少なめに出る）
+                    POINT cur;
+                    if (GetCursorPos(out cur))
+                    {
+                        float dx = cur.X - movePadParkPos.X;
+                        float dy = cur.Y - movePadParkPos.Y;
+                        movePadDbgCursorPx += Mathf.Sqrt(dx * dx + dy * dy);
+                        movePadDbgCounts += counts.magnitude;
+                    }
+                }
+                SetCursorPos(movePadParkPos.X, movePadParkPos.Y);
+            }
+            catch (Exception ex)
+            {
+                // 留められなくても移動は続けられる（量は GetAxis）。カーソルだけ表示に戻す
+                movePadParked = false;
+                RestoreMovePadCursorVisible();
+                Logger?.LogWarning($"[MOVE] SetCursorPos failed: {ex.Message}");
+            }
+        }
+
+        // === カメラ入力の遮断（v0.16.0.0） ===
+        //
+        // ゲームのカメラは LateUpdate でマウスを直接読み、IMGUI の上かどうかを見ない。
+        // そのため CD のパネル上でドラッグやクリックをするとカメラも動いていた。
+        // BaseCameraControl_Ver2 の NoCtrlCondition（true でマウス操作を止める）と
+        // ZoomCondition（true でホイール操作を許す）は public なデリゲートのフィールドなので、
+        // 元の条件を残したまま「CD を操作中」の条件をつなぐ。ゲーム側に差し替えられても
+        // 毎フレーム確かめて掛け直す。Enable Plugin が false なら遮断しない（バニラと同じ）。
+        private BaseCameraControl_Ver2 camGateTarget;
+        private BaseCameraControl_Ver2.NoCtrlFunc camGateNoCtrl;
+        private BaseCameraControl_Ver2.NoCtrlFunc camGateZoom;
+        private bool pointerOverPanel;
+        private bool mouseHeld;              // いずれかのマウスボタンが押されている
+        private bool pressBeganOverPanel;    // そのボタンはパネルの上で押し始めた
+
+        // 止めるのは次の3つ。
+        //   パッドのドラッグ中（カーソルがパネルの外へ出ても）
+        //   パネルの上で押し始めたボタンを押している間（ボタンやタイトル帯を押したままパネルの外へ出ても）
+        //   ボタンを押さずにパネルの上にいる間（ホイール）
+        // パネルの外で始めたカメラ操作は、途中でパネルの上を通っても止めない。
+        // カメラは押下の瞬間ではなく「押されているか」で毎フレーム判定するため（InputMouseProc）、
+        // 押し始めた場所はこちらで覚えておく必要がある。
+        private bool CameraInputBlocked()
+        {
+            return EnablePlugin.Value &&
+                   (movePadOp != MovePadOp.None || pressBeganOverPanel || (pointerOverPanel && !mouseHeld));
+        }
+
+        private void UpdateCameraInputGate()
+        {
+            // windowRect は GUI 座標（左上が原点）、Input.mousePosition は左下が原点なので Y を反転する
+            Vector3 m = Input.mousePosition;
+            pointerOverPanel = showUI && isInHScene &&
+                               windowRect.Contains(new Vector2(m.x, Screen.height - m.y));
+
+            mouseHeld = Input.GetMouseButton(0) || Input.GetMouseButton(1) || Input.GetMouseButton(2);
+            if (!mouseHeld)
+                pressBeganOverPanel = false;
+            else if (pointerOverPanel &&
+                     (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2)))
+                pressBeganOverPanel = true;
+
+            var cam = cameraControlVer2Instance as BaseCameraControl_Ver2;
+            if (cam == null) return;
+
+            // カメラが作り直されたら、掛け直しの基準も取り直す
+            if (!ReferenceEquals(cam, camGateTarget))
+            {
+                camGateTarget = cam;
+                camGateNoCtrl = null;
+                camGateZoom = null;
+            }
+
+            if (camGateNoCtrl == null || cam.NoCtrlCondition != camGateNoCtrl)
+            {
+                BaseCameraControl_Ver2.NoCtrlFunc orig = cam.NoCtrlCondition;
+                camGateNoCtrl = () => CameraInputBlocked() || (orig != null && orig());
+                cam.NoCtrlCondition = camGateNoCtrl;
+            }
+            if (camGateZoom == null || cam.ZoomCondition != camGateZoom)
+            {
+                BaseCameraControl_Ver2.NoCtrlFunc orig = cam.ZoomCondition;
+                camGateZoom = () => !CameraInputBlocked() && (orig == null || orig());
+                cam.ZoomCondition = camGateZoom;
+            }
+        }
+
         private void DoWindowContents()
         {
             GUILayout.BeginVertical();
@@ -4610,6 +5261,48 @@ namespace HS2_CompositionDirector
             }
 
             GUI.enabled = EnablePlugin.Value;
+
+            // === HS2 Custom Map Director (CMD) 連携（v0.14.0.0） ===
+            // 最上段に置く（v0.16.2.0 で最下段近くから移した。作者の判断）。
+            // いま何を鍵にしているかを常に見せる。対応が成立しているかが一目で分かり、
+            // 「対になるファイルが無い」ことの専用警告が要らなくなる。
+            GUILayout.BeginHorizontal();
+
+            // Map 名は入りきらないことがある。その時は "Map:" を省いて、その分の
+            // 30px を名前に回す（v0.14.3.0）。窓の内側は 140px（実測）なので、
+            // 2割強にあたる。見切れるのは許容するが、稼げる幅は稼ぐ。
+            //
+            // 名前の幅は CalcSize で測る。フォントが確定している OnGUI の中で
+            // しか正しい値を返さないのでここで呼ぶ。ただし毎フレーム測る必要は無く、
+            // 前回と同じ文字列なら前回の判定をそのまま使う。
+            //
+            // 【重要】測り直しは Layout パスでだけ行う（v0.14.3.1）。
+            // mapShowPrefix は "Map:" ラベルを出すかどうか、つまりこの行の要素数を
+            // 決める。GUILayout は Layout パスで記録した要素数を後続のパス（入力・
+            // Repaint）でも同じだけ読み出すので、途中で数が変わると例外になる。
+            // 名前は CMD の設定読み込みなどで、この行を描いた後に変わりうる（Link / Make Pair は v0.16.0.0 で外した）。
+            // 各イベントの前には Layout パスが挟まるので実際には揃うはずだが、
+            // その順序は Unity のネイティブ側の挙動で裏が取れない。条件1つで
+            // 構造的に塞いでおく。
+            float mapRowW = UI_WIDTH - cachedWindowStyle.padding.horizontal - 2;
+            string mapText = string.IsNullOrEmpty(currentMapKey) ? "-" : currentMapKey;
+            if (Event.current.type == EventType.Layout && mapText != mapNameMeasured)
+            {
+                mapNameMeasured = mapText;
+                mapNameContent.text = mapText;
+                mapShowPrefix = cachedMapNameStyle.CalcSize(mapNameContent).x
+                                <= mapRowW - MAP_LABEL_W;
+            }
+
+            if (mapShowPrefix)
+                GUILayout.Label("Map:", cachedSlotLabelStyle,
+                                GUILayout.Width(MAP_LABEL_W), GUILayout.Height(SLOT_ROW_H));
+            GUILayout.Label(mapNameContent, cachedMapNameStyle,
+                            GUILayout.Width(mapShowPrefix ? mapRowW - MAP_LABEL_W : mapRowW),
+                            GUILayout.Height(SLOT_ROW_H));
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(5);
 
             // スロット行は  ラベル [<] 番号 [>] [SAVE]  の形（v0.13.0.0）。
             // 番号を固定幅ラベルにすることで、桁の見た目幅に関わらず
@@ -4694,9 +5387,13 @@ namespace HS2_CompositionDirector
             // CAM Copy と近すぎたので間隔を入れる（v0.13.0.2）
             GUILayout.Space(6);
 
+            // チェック欄はトグルの「地」の画像に描かれているので、パネルの不透明度を掛けると
+            // 状態が見えなくなる。状態の表示なので薄くしない（v0.16.2.0）
+            GUI.backgroundColor = panelBgOriginal;
             bool swayOn = GUILayout.Toggle(EnableCameraSway.Value, "Shake",
                                            cachedToggleStyle,
                                            GUILayout.Width(66), GUILayout.Height(SLOT_ROW_H));
+            GUI.backgroundColor = panelBgApplied;
             if (swayOn != EnableCameraSway.Value)
             {
                 EnableCameraSway.Value = swayOn;
@@ -4705,74 +5402,16 @@ namespace HS2_CompositionDirector
 
             GUILayout.EndHorizontal();
 
+
+            // Make Pair / Link の行は外した（v0.16.0.0、作者の判断）。CMD を入れた状態で
+            // 連携を切る場面が無く、切るなら Config 29 で足りるため。既存の構図セットを流用したい
+            // ときは、データファイルを複製して <設定名>_custom.txt に改名すればよい
+            // （読み込みは行のマップ名を照合しない。その設定が有効なまま複製すると次の SAVE で
+            // 上書きされるので、複製した後は H シーンに入り直す）。
+
+            // === キャラ座標操作パッド（v0.16.0.0） ===
             GUILayout.Space(5);
-
-            // === HS2 Custom Map Director (CMD) 連携（v0.14.0.0） ===
-            // いま何を鍵にしているかを常に見せる。対応が成立しているかが一目で分かり、
-            // 「対になるファイルが無い」ことの専用警告が要らなくなる。
-            GUILayout.BeginHorizontal();
-
-            // Map 名は入りきらないことがある。その時は "Map:" を省いて、その分の
-            // 30px を名前に回す（v0.14.3.0）。窓の内側は 140px（実測）なので、
-            // 2割強にあたる。見切れるのは許容するが、稼げる幅は稼ぐ。
-            //
-            // 名前の幅は CalcSize で測る。フォントが確定している OnGUI の中で
-            // しか正しい値を返さないのでここで呼ぶ。ただし毎フレーム測る必要は無く、
-            // 前回と同じ文字列なら前回の判定をそのまま使う。
-            //
-            // 【重要】測り直しは Layout パスでだけ行う（v0.14.3.1）。
-            // mapShowPrefix は "Map:" ラベルを出すかどうか、つまりこの行の要素数を
-            // 決める。GUILayout は Layout パスで記録した要素数を後続のパス（入力・
-            // Repaint）でも同じだけ読み出すので、途中で数が変わると例外になる。
-            // 名前は Link トグルや Make Pair のクリックでこの行を描いた後に変わりうる。
-            // 各イベントの前には Layout パスが挟まるので実際には揃うはずだが、
-            // その順序は Unity のネイティブ側の挙動で裏が取れない。条件1つで
-            // 構造的に塞いでおく。
-            float mapRowW = UI_WIDTH - cachedWindowStyle.padding.horizontal - 2;
-            string mapText = string.IsNullOrEmpty(currentMapKey) ? "-" : currentMapKey;
-            if (Event.current.type == EventType.Layout && mapText != mapNameMeasured)
-            {
-                mapNameMeasured = mapText;
-                mapNameContent.text = mapText;
-                mapShowPrefix = cachedMapNameStyle.CalcSize(mapNameContent).x
-                                <= mapRowW - MAP_LABEL_W;
-            }
-
-            if (mapShowPrefix)
-                GUILayout.Label("Map:", cachedSlotLabelStyle,
-                                GUILayout.Width(MAP_LABEL_W), GUILayout.Height(SLOT_ROW_H));
-            GUILayout.Label(mapNameContent, cachedMapNameStyle,
-                            GUILayout.Width(mapShowPrefix ? mapRowW - MAP_LABEL_W : mapRowW),
-                            GUILayout.Height(SLOT_ROW_H));
-            GUILayout.EndHorizontal();
-
-            GUILayout.BeginHorizontal();
-
-            bool hasName = !string.IsNullOrEmpty(importerConfigName);
-            bool pairExists = hasName && File.Exists(GetDataFilePath(importerConfigName, true));
-
-            GUI.enabled = EnablePlugin.Value && hasName;
-            if (GUILayout.Button(pairExists ? "Save Pair" : "Make Pair",
-                                 cachedSmallButtonStyle,
-                                 GUILayout.Width(64), GUILayout.Height(SLOT_ROW_H)))
-            {
-                SaveAsImporterSet();
-            }
-            GUI.enabled = EnablePlugin.Value;
-
-            GUILayout.Space(6);
-
-            bool follow = GUILayout.Toggle(FollowImporterConfig.Value, "Link",
-                                           cachedToggleStyle,
-                                           GUILayout.Width(66), GUILayout.Height(SLOT_ROW_H));
-            if (follow != FollowImporterConfig.Value)
-            {
-                FollowImporterConfig.Value = follow;
-                Logger?.LogInfo($"[LINK] follow {(follow ? "ON" : "OFF")}");
-                ApplyEffectiveKey("toggle");
-            }
-
-            GUILayout.EndHorizontal();
+            DrawMovePad();
 
             GUILayout.EndVertical();
 

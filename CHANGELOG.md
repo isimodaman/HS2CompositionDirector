@@ -23,6 +23,14 @@ into the game folder (see the README's Installation).
 v0.15.0.0 からの変更です（新しい順）。配布物の並びが変わりました。`BepInEx` フォルダをゲームのフォルダへ
 コピーしてください（README のインストールを参照）。
 
+### Listed as HS2-Composition Director / 表示名を HS2-Composition Director に (v0.16.4.0)
+
+In ConfigurationManager, and in the BepInEx log, the plugin is now listed as
+`HS2-Composition Director`. Settings and saved data are not affected. The panel title is unchanged.
+
+ConfigurationManager と BepInEx のログでの名前が `HS2-Composition Director` になりました。
+設定と保存データには影響ありません。パネルのタイトルは変わりません。
+
 ### Follow CMD Config takes effect at once / Follow CMD Config がすぐ効く (v0.16.4.0)
 
 `29. Custom Map Director / Follow CMD Config` now switches between the config's composition set and

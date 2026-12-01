@@ -26,7 +26,9 @@ namespace HS2_CompositionDirector
         // 別物として扱われ、設定が既定値に戻る。保存した構図データは
         // GUID に依存しない（保存先は UserData 配下。ResolveDataDirectory を参照）ので影響しない。
         public const string GUID = "com.isimodaman.hs2.compositiondirector";
-        public const string PluginName = "Composition Director";
+        // ConfigurationManager の並び（名前順）で自作ツールを揃えるための表示名（2026-12-02）。
+        // パネルのタイトルは "Composition Director" のまま（cachedWindowTitle。幅 160px に収めるため）
+        public const string PluginName = "HS2-Composition Director";
         public const string PluginVersion = "0.16.4.0";
     }
 

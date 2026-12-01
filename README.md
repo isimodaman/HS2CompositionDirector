@@ -160,6 +160,8 @@ BepInEx 5.4.22 でも実績があります。**ConfigurationManager は実質必
    一度ゲームを起動して設定ファイルを生成させます。
 3. **Set `01. General / Enable Plugin` to `true`.**
    **`01. General / Enable Plugin` を `true` にします。**
+   In ConfigurationManager the plugin is listed as `HS2-Composition Director`.
+   ConfigurationManager では `HS2-Composition Director` という名前で並んでいます。
 
 > ⚠ Step 3 is not optional. `Enable Plugin` defaults to `false`, so **the plugin does
 > nothing out of the box.** This is deliberate. Until it is on, the panel shows

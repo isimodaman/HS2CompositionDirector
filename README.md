@@ -124,7 +124,7 @@ Camera は Position に従属します。`Position 1 - Camera 1` と `Position 2
 | Game / ゲーム         | Honey Select 2, Honey Select 2 Libido DX                                                                      |
 | Runs in / 対象        | Main game and VR only — not Studio / 本編・VR 専用（スタジオでは動作しません）                                                 |
 | Platform           | Unity 2018.4.11f1 base                                                                                        |
-| BepInEx            | **5.4.23.2 (Mono x64)** — built and tested / ビルド・動作確認                                                         |
+| BepInEx            | **5.4.23.5 (Mono x64)** — tested / 動作確認。Built against 5.4.23.2 / ビルドの参照は 5.4.23.2                              |
 | Required / 必須       | Nothing besides BepInEx / BepInEx 以外は不要                                                                        |
 | Bundled / 同梱        | None / なし                                                                                                     |
 | Recommended / 推奨    | [ConfigurationManager](https://github.com/BepInEx/BepInEx.ConfigurationManager) (tested with 18.3 / 18.3 で確認) |

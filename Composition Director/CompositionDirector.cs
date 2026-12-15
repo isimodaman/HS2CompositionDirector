@@ -29,7 +29,7 @@ namespace HS2_CompositionDirector
         // ConfigurationManager の並び（名前順）で自作ツールを揃えるための表示名（2026-12-02）。
         // パネルのタイトルは "Composition Director" のまま（cachedWindowTitle。幅 160px に収めるため）
         public const string PluginName = "HS2-Composition Director";
-        public const string PluginVersion = "0.16.4.0";
+        public const string PluginVersion = "0.16.5.0";
     }
 
     // === Enum定義 ===
@@ -234,6 +234,11 @@ namespace HS2_CompositionDirector
         // 文書が既定の置き場所を "<GameRoot>\UserData\..." と書くため、それを
         // 書き写した値がそのまま使えるようにする。ExpandGameRoot() を参照。
         private const string GAME_ROOT_TOKEN = "<GameRoot>";
+
+        // 既定の保存先のフォルダ名（<GameRoot>\UserData の下）。v0.16.5.0 で改名した。
+        // 旧名のフォルダは起動時に新しい名前へ改名して引き継ぐ。UseDefaultDataDirectory() を参照。
+        private const string DATA_DIR_NAME = "setting_CompositionDirector";
+        private const string LEGACY_DATA_DIR_NAME = "CompositionDirector_save";
 
         // 行内の各要素に与える高さ。スロット行だけでなく最下段の2行にも与える。
         //
@@ -847,35 +852,12 @@ namespace HS2_CompositionDirector
                 Logger?.LogInfo($"=== START COMPOSITION_DIRECTOR v{VersionInfo.PluginVersion} INITIALIZATION ===");
                 Logger?.LogInfo("=== BETA_VERSION_WITH_FOV_PERSISTENCE ===");
 
-                // 保存先の既定は UserData 配下（v0.14.1.0）。
-                //
-                // 以前は DLL の位置（BepInEx\plugins\...）配下に置いていたが、そこは
-                // MODパックの更新やプラグインの入れ直しで丸ごと置き換わる場所であり、
-                // ユーザーが作った構図データを置いてよい場所ではない。
-                // UserData は他のプラグイン（BetterHScenes 等）も使う慣習的な置き場で、
-                // バックアップの対象にもなる。
-                //
-                // ゲームルートは Paths.GameRootPath で取る。BepInEx が起動時に確定させて
-                // いる値なので、インストール先がどこでも正しい。DLL の位置から遡る方法は
-                // まさに今回避けたい依存そのもの。
-                configDirectory = Path.Combine(Paths.GameRootPath, "UserData", "CompositionDirector_save");
-
-                try
-                {
-                    Directory.CreateDirectory(configDirectory);
-                    Logger?.LogInfo($"Data directory: {configDirectory}");
-                }
-                catch (Exception ex)
-                {
-                    Logger?.LogWarning($"Cannot create data directory: {ex.Message}");
-                    configDirectory = Path.Combine(Paths.ConfigPath, "CompositionDirector");
-                    Directory.CreateDirectory(configDirectory);
-                }
-
                 InitializeConfig();
 
-                // Config を読んだ後でなければ保存先の指定が反映できない。
-                // 既定値（プラグインフォルダ配下）は上で決めてあるので、上書きだけを行う。
+                // 保存先は Config を読んでから決める（v0.16.5.0）。
+                // Config 28 の指定があるかどうかで、既定の保存先を使うか（旧名のフォルダを
+                // 改名するか）が決まるため。v0.16.4.0 までは Config より先に既定の保存先を
+                // 作っていたが、そうすると改名先のフォルダが先にできてしまう。
                 ResolveDataDirectory();
 
                 actionData = new Dictionary<int, CompositionSet>();
@@ -1123,9 +1105,10 @@ namespace HS2_CompositionDirector
 
             // 説明文は v0.14.1.0 で既定を UserData 配下へ移したときに直し忘れていた（v0.14.4.0）。
             // 先頭の <GameRoot> はゲームのフォルダに置き換わる（v0.14.4.0。ExpandGameRoot）。
+            // 既定のフォルダ名は v0.16.5.0 で改めた（DATA_DIR_NAME）。
             DataDirectory = Config.Bind("28. Data", "Data Directory", "",
                 new ConfigDescription("Where to keep the saved compositions. Leave empty to use " +
-                                      "UserData\\CompositionDirector_save in the game folder. " +
+                                      "UserData\\setting_CompositionDirector in the game folder. " +
                                       "A leading <GameRoot> is replaced with the game folder.", null,
                     cmType != null ? Activator.CreateInstance(cmType) : null));
 
@@ -4279,9 +4262,6 @@ namespace HS2_CompositionDirector
                 Logger?.LogInfo($"Map data loaded from: {Path.GetFileName(filePath)}, Actions: {actionData.Count}, BasisPos: {(basisPositionData.ContainsKey(mapKey) ? "Yes" : "No")}");
         }
 
-        // 保存先をConfigの指定で上書きする（v0.14.0.0）。
-        // 空なら既定のまま。使えないパスなら警告して既定を維持する。
-        // 先頭の <GameRoot> はゲームのフォルダに置き換える（v0.14.4.0）。
         // ConfigurationManager の属性を、並び順つきで作る（v0.15.0.0）。
         // CM はセクション内を Order の降順、次に名前順で並べる。
         // CM が入っていなければ、この属性は誰にも読まれないだけで害は無い。
@@ -4290,21 +4270,84 @@ namespace HS2_CompositionDirector
             return new ConfigurationManagerAttributes { Order = order };
         }
 
+        // 保存先を決める（v0.14.0.0。v0.16.5.0 から既定の保存先もここで決める）。
+        // Config 28 の指定があればそこ。空なら既定の保存先。使えないパスなら警告して既定の保存先にする。
+        // 先頭の <GameRoot> はゲームのフォルダに置き換える（v0.14.4.0）。
         private void ResolveDataDirectory()
         {
             string custom = DataDirectory?.Value;
-            if (string.IsNullOrEmpty(custom) || custom.Trim().Length == 0) return;
+            if (!string.IsNullOrEmpty(custom) && custom.Trim().Length > 0)
+            {
+                try
+                {
+                    string full = Path.GetFullPath(ExpandGameRoot(custom.Trim()));
+                    Directory.CreateDirectory(full);
+                    configDirectory = full;
+                    Logger?.LogInfo($"Data directory (from config): {configDirectory}");
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Logger?.LogWarning($"Data Directory is unusable, using the default: {ex.Message}");
+                }
+            }
 
+            UseDefaultDataDirectory();
+        }
+
+        // 既定の保存先 <GameRoot>\UserData\setting_CompositionDirector を使う。
+        //
+        // 置き場を UserData 配下にしたのは v0.14.1.0。
+        // 以前は DLL の位置（BepInEx\plugins\...）配下に置いていたが、そこは
+        // MODパックの更新やプラグインの入れ直しで丸ごと置き換わる場所であり、
+        // ユーザーが作った構図データを置いてよい場所ではない。
+        // UserData は他のプラグイン（BetterHScenes 等）も使う慣習的な置き場で、
+        // バックアップの対象にもなる。
+        //
+        // ゲームルートは Paths.GameRootPath で取る。BepInEx が起動時に確定させて
+        // いる値なので、インストール先がどこでも正しい。DLL の位置から遡る方法は
+        // まさに今回避けたい依存そのもの。
+        //
+        // フォルダ名は v0.16.5.0 で CompositionDirector_save から改めた（作者の判断）。
+        // 新しい名前のフォルダが無く、旧名のフォルダがあれば、旧名のフォルダを改名して
+        // 引き継ぐ。公開版（v0.15.0.0）の利用者が何もしなくてよいように。
+        //   両方あるときは触らない（新しい方を使い、旧名のフォルダは残す）
+        //   改名できなければ（他のプログラムが中のファイルを開いている等）、この起動の間は
+        //   旧名のフォルダをそのまま使い、次の起動でまた試す
+        //   Config 28 の指定が使える利用者はここを通らないので、影響を受けない
+        //   （旧名のフォルダを指していても指定どおりに使う。使えずに既定へ戻ったときはここを通る）
+        // 同じ UserData の中での改名なので、中身のコピーは起きない。
+        private void UseDefaultDataDirectory()
+        {
             try
             {
-                string full = Path.GetFullPath(ExpandGameRoot(custom.Trim()));
-                Directory.CreateDirectory(full);
-                configDirectory = full;
-                Logger?.LogInfo($"Data directory (from config): {configDirectory}");
+                string userData = Path.Combine(Paths.GameRootPath, "UserData");
+                string dir = Path.Combine(userData, DATA_DIR_NAME);
+                string legacy = Path.Combine(userData, LEGACY_DATA_DIR_NAME);
+
+                if (!Directory.Exists(dir) && Directory.Exists(legacy))
+                {
+                    try
+                    {
+                        Directory.Move(legacy, dir);
+                        Logger?.LogInfo($"[DATA] renamed the old data folder: {legacy} -> {dir}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger?.LogWarning($"[DATA] cannot rename the old data folder, using it as is: {ex.Message}");
+                        dir = legacy;
+                    }
+                }
+
+                Directory.CreateDirectory(dir);
+                configDirectory = dir;
+                Logger?.LogInfo($"Data directory: {configDirectory}");
             }
             catch (Exception ex)
             {
-                Logger?.LogWarning($"Data Directory is unusable, keeping default: {ex.Message}");
+                Logger?.LogWarning($"Cannot create data directory: {ex.Message}");
+                configDirectory = Path.Combine(Paths.ConfigPath, "CompositionDirector");
+                Directory.CreateDirectory(configDirectory);
             }
         }
 

@@ -10,8 +10,8 @@ This plugin is the direct evolution of **Position Keeper**, which was released e
 
 このプラグインは、以前にリリースした **Position Keeper** の正統進化版です。
 
-> **Version 0.16.4.0 (beta)** — usable, but see [Known limitations](#known-limitations--既知の制限).
-> **v0.16.4.0（β版）** — 実用可能ですが [既知の制限](#known-limitations--既知の制限) を確認してください。
+> **Version 0.16.5.0 (beta)** — usable, but see [Known limitations](#known-limitations--既知の制限).
+> **v0.16.5.0（β版）** — 実用可能ですが [既知の制限](#known-limitations--既知の制限) を確認してください。
 
 ---
 
@@ -563,8 +563,8 @@ numbering was left as it was.
 ## Saved data / データの保存先
 
 ```
-<GameRoot>\UserData\CompositionDirector_save\<MapKey>.txt
-<GameRoot>\UserData\CompositionDirector_save\<config name>_custom.txt
+<GameRoot>\UserData\setting_CompositionDirector\<MapKey>.txt
+<GameRoot>\UserData\setting_CompositionDirector\<config name>_custom.txt
 ```
 
 `<GameRoot>` is the game folder. The second form is created by the HS2 Custom Map Director
@@ -574,6 +574,20 @@ integration, or by copying a file as described in
 `<GameRoot>` はゲームのフォルダです。2行目の形式は HS2 Custom Map Director との連携で作られるほか、
 [保存した構図を他のマップで使う](#reusing-saved-data-on-another-map--保存した構図を他のマップで使う)の手順で
 複製して作ることもできます。
+
+Before v0.16.5.0 the folder was named `CompositionDirector_save`. When the default folder is used
+(`28. Data / Data Directory` is empty or cannot be used), the old folder is renamed to the new name at
+startup, so saved data carries over with nothing to do. If both folders exist, the new one is used
+and the old one is left as it is. If the rename fails (for example, a file in it is open in another
+program), the old folder is used until the next start, when the rename is tried again. A usable
+`Data Directory` you have set is used as written, even if it names the old folder.
+
+v0.16.5.0 より前のフォルダ名は `CompositionDirector_save` でした。既定のフォルダを使うとき
+（`28. Data / Data Directory` が空か、指定したフォルダが使えないとき）は、起動時に旧フォルダを新しい名前へ
+改名するので、作業をしなくても保存データは引き継がれます。両方あるときは新しいフォルダを使い、旧フォルダには
+触れません。改名できなければ（中のファイルを他のプログラムで開いているなど）、次の起動までは旧フォルダを使い、
+次の起動でまた改名を試みます。`Data Directory` に使えるフォルダを指定している場合は、旧フォルダを指していても
+指定どおりに使います。
 
 To keep the data somewhere else, set `28. Data / Data Directory` and restart the game — the setting
 is read only at startup. Files already saved are not moved, so move them to the new folder yourself.
@@ -663,11 +677,11 @@ The `Map:` row shows which name is in use.
    ファイルを書き換えても反映されず、SAVE（`CAM Paste` を含む）のたびにメモリ上の内容でファイルが
    上書きされます。使用中に複製しても、次の SAVE で消えます。
 
-3. **Open the data folder** — `<GameRoot>\UserData\CompositionDirector_save\`, or the folder set in
+3. **Open the data folder** — `<GameRoot>\UserData\setting_CompositionDirector\`, or the folder set in
    `28. Data / Data Directory`. If the target file already exists, move it out of the folder and keep
    it as a backup. The copy replaces it entirely, and Explorer cannot rename a file onto a name that
    is already taken.
-   **データのフォルダを開きます。** `<GameRoot>\UserData\CompositionDirector_save\`、または
+   **データのフォルダを開きます。** `<GameRoot>\UserData\setting_CompositionDirector\`、または
    `28. Data / Data Directory` で指定したフォルダです。流用先のファイルがすでにあれば、フォルダの外へ移して
    バックアップにします。複製したファイルで丸ごと置き換えるので、そこにあった構図は残りません。
    また、エクスプローラーでは既存のファイルと同じ名前には改名できません。
@@ -822,13 +836,16 @@ published source stays byte-identical to the tested build.
 
 **Data file** — `<data folder>\<MapKey>.txt`, or `<config name>_custom.txt` for an HS2 Custom Map
 Director config. The data folder is `28. Data / Data Directory` (read at startup), or
-`<GameRoot>\UserData\CompositionDirector_save` when it is empty or unusable (`BepInEx\config\CompositionDirector` if
-that cannot be created). Characters not allowed in file names become `_`.
+`<GameRoot>\UserData\setting_CompositionDirector` when it is empty or unusable (`BepInEx\config\CompositionDirector` if
+that cannot be created). When the default folder is used and does not exist yet, the pre-v0.16.5.0
+folder `CompositionDirector_save` is renamed to it (`UseDefaultDataDirectory()`). Characters not
+allowed in file names become `_`.
 
 **データファイル** — `<データのフォルダ>\<MapKey>.txt`。HS2 Custom Map Director の設定なら
 `<設定名>_custom.txt`。データのフォルダは `28. Data / Data Directory`（起動時に読む）、空か使えなければ
-`<GameRoot>\UserData\CompositionDirector_save`（作れなければ `BepInEx\config\CompositionDirector`）。
-ファイル名に使えない文字は `_` に置き換えます。
+`<GameRoot>\UserData\setting_CompositionDirector`（作れなければ `BepInEx\config\CompositionDirector`）。
+既定のフォルダを使い、それがまだ無ければ、v0.16.5.0 より前のフォルダ `CompositionDirector_save` を改名して
+使います（`UseDefaultDataDirectory()`）。ファイル名に使えない文字は `_` に置き換えます。
 
 ```
 Pos_[MapKey]_[ActionID]_[PosSlot]=f1x,f1y,f1z,f1rot|f2...|m1...|m2...
@@ -909,8 +926,10 @@ for auto-focus; `GetCursorPos` / `SetCursorPos` hold the pointer still during a 
 - Config section and key names (renaming loses users' values)
   Config のセクション名とキー名（変えると利用者の設定値が引き継がれない）
 - The data file names, line formats, 0-based slots and parsing keys from the end, and the default
-  data folder
+  data folder (v0.16.5.0 renamed it and renames the old folder at startup; a further change needs the
+  same)
   データファイルの名前・行の書式・0始まりのスロット・キーを末尾から読むこと、既定のデータのフォルダ
+  （v0.16.5.0 で改名し、起動時に旧フォルダを改名している。また変えるなら同じ手当てが要る）
 - The HS2 Custom Map Director contract: the type name and the two property names above
   HS2 Custom Map Director との取り決め（上の型名と2つのプロパティ名）
 

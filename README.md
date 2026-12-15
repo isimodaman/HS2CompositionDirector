@@ -580,14 +580,16 @@ Before v0.16.5.0 the folder was named `CompositionDirector_save`. When the defau
 startup, so saved data carries over with nothing to do. If both folders exist, the new one is used
 and the old one is left as it is. If the rename fails (for example, a file in it is open in another
 program), the old folder is used until the next start, when the rename is tried again. A usable
-`Data Directory` you have set is used as written, even if it names the old folder.
+`Data Directory` you have set is used as written, even if it names the old folder. To move to the
+new folder in that case, clear `Data Directory` and restart the game; the old folder is then renamed.
 
 v0.16.5.0 より前のフォルダ名は `CompositionDirector_save` でした。既定のフォルダを使うとき
 （`28. Data / Data Directory` が空か、指定したフォルダが使えないとき）は、起動時に旧フォルダを新しい名前へ
 改名するので、作業をしなくても保存データは引き継がれます。両方あるときは新しいフォルダを使い、旧フォルダには
 触れません。改名できなければ（中のファイルを他のプログラムで開いているなど）、次の起動までは旧フォルダを使い、
 次の起動でまた改名を試みます。`Data Directory` に使えるフォルダを指定している場合は、旧フォルダを指していても
-指定どおりに使います。
+指定どおりに使います。その場合に新しいフォルダへ移すには、`Data Directory` を空にしてゲームを再起動します
+（旧フォルダが改名されます）。
 
 To keep the data somewhere else, set `28. Data / Data Directory` and restart the game — the setting
 is read only at startup. Files already saved are not moved, so move them to the new folder yourself.

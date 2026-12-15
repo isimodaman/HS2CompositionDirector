@@ -29,14 +29,16 @@ The default data folder is now `<GameRoot>\UserData\setting_CompositionDirector\
 `CompositionDirector_save`). When the default folder is used (`28. Data / Data Directory` is empty or
 cannot be used), the old folder is renamed at startup, so saved compositions carry over with nothing
 to do. If both folders exist, the new one is used and the old one is left as it is. A usable
-`Data Directory` you have set is used as written, even if it names the old folder. To go back to an
-older version, rename the folder back.
+`Data Directory` you have set is used as written, even if it names the old folder; to move to the new
+folder, clear `Data Directory` and restart the game. To go back to an older version, rename the
+folder back.
 
 既定のデータのフォルダを `<GameRoot>\UserData\setting_CompositionDirector\` にしました（以前は
 `CompositionDirector_save`）。既定のフォルダを使うとき（`28. Data / Data Directory` が空か、指定したフォルダが
 使えないとき）は、起動時に旧フォルダを改名するので、作業をしなくても保存した構図は引き継がれます。両方あるときは
 新しいフォルダを使い、旧フォルダには触れません。`Data Directory` に使えるフォルダを指定している場合は、
-旧フォルダを指していても指定どおりに使います。古い版に戻すときは、フォルダの名前を元に戻してください。
+旧フォルダを指していても指定どおりに使います（新しいフォルダへ移すには、`Data Directory` を空にしてゲームを
+再起動します）。古い版に戻すときは、フォルダの名前を元に戻してください。
 
 ### Listed as HS2-Composition Director / 表示名を HS2-Composition Director に (v0.16.4.0)
 
